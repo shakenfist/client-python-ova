@@ -288,9 +288,24 @@ review the diff.
 | `codeql-analysis.yml` | Pull requests, pushes, weekly | CodeQL. |
 | `pr-re-review.yml` | A "please re-review" comment | Another automated review. |
 | `pr-retest.yml` | A "please retest" comment | Dispatches the workflow named by the `RETEST_WORKFLOW` repository variable, which is `ci.yml` here. |
-| `renovate.yml` | Hourly | Dependency and pre-commit hook bumps. |
 | `export-repo-config.yml` | Daily | Exports the repository settings to `.github/exported-config/`. |
 | `release.yml` | A `v*` tag | The release, as below. |
+
+### Dependency updates
+
+Renovate does not run from a workflow in this repository. It runs
+centrally, from `shakenfist/development`'s fleet runner, over every
+repository in the organisation, and `renovate.json` extends that
+repository's `renovate-fleet` preset, which holds the shared policy: the
+schedule, the 3-day `minimumReleaseAge`, automerge off, the pre-commit
+manager and SHA pins for third-party actions. [The Renovate
+audit](https://github.com/shakenfist/development/blob/main/docs/audits/renovate.md)
+describes the runner, its cadence and the preset. What stays in this
+repository's `renovate.json` is specific to it: the Python version
+constraint, and a rule which only proposes a change when a release falls
+outside a dependency's existing range. Do not add a per-repository
+Renovate workflow back: two Renovate instances over one repository race
+on branch creation.
 
 ### Merging
 
