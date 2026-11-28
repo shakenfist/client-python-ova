@@ -1,8 +1,9 @@
 # The linters gating every commit, and the same set CI runs: ci.yml
 # runs "pre-commit run --all-files" rather than naming each tool, so
 # this file is the only place a hook or its version is written down.
-# renovate.json enables renovate's opt-in pre-commit manager, so these
-# revisions arrive as pull requests rather than ageing in place.
+# The fleet preset that renovate.json extends enables renovate's opt-in
+# pre-commit manager, so these revisions arrive as pull requests rather
+# than ageing in place.
 repos:
   # Lints the agent context (AGENTS.md and anything else handed to an
   # agent) for malformed skills, smuggled unicode and pasted secrets.
