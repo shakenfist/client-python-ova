@@ -8,10 +8,26 @@ sf-client ova import appliance.ova
 
 An administrator can import into a namespace other than their own
 with `--namespace <name>`. The command still authenticates as you,
-not as that namespace, and names the namespace in each artifact call,
-which the server allows a caller authenticated against `system`. A
-namespace's own key does not need `--namespace`, since an import
-writes to the caller's namespace by default.
+not as that namespace, and names the namespace in each artifact call.
+The server allows that for a caller authenticated against `system`,
+and for any caller naming their own namespace; naming anyone else's
+without a `system` key is answered as a namespace that does not
+exist. So a namespace's own key does not need `--namespace`, since an
+import writes to the caller's namespace by default, and passing its
+own namespace changes nothing about what is written. A name
+containing a `/` is refused before the archive is opened, because the
+namespace is interpolated into the source URL described next.
+
+With `--namespace`, the import sends the source URL for each artifact
+rather than letting the server write one, because the server builds
+that URL from the *caller's* namespace. The format is the server's,
+`sf://upload/<namespace>/<artifact name>`, interpolated here exactly
+as the server interpolates it and with no escaping on either side,
+and it has to stay that way byte for byte: an import whose URL
+differed would make artifacts its own next run would not find by
+name, and would add a second artifact of each name instead. A change
+to the server's scheme breaks that round trip and must be matched
+here.
 
 ## What an import does today
 
@@ -218,10 +234,12 @@ Every call the import makes to the server is reported the same way, as
 one line naming what the import was doing and what the server
 answered, and exits 1:
 
-* The check of what the cluster can do, which the client answers from
-  the page it fetched when it was built. A credential or a connection
-  problem therefore shows up before the import runs at all, as
-  `sf-client`'s own one-line error.
+* The check of what the cluster can do. The client normally answers
+  this from the page it fetched when it was built, so a credential or
+  a connection problem shows up before the import runs at all, as
+  `sf-client`'s own one-line error, and this refusal is not reached.
+  The import reports a server answer here only if a future client
+  fetches that page afresh.
 * A lookup of an artifact name that failed, before any disk is read.
 * An artifact of the namespace being imported into with the name that
   was not made by an upload, which the import cannot add to. Rename or

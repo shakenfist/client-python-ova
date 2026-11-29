@@ -364,7 +364,7 @@ class ApplianceCorpusTestCase(testtools.TestCase):
             raise apiclient.ResourceNotFoundException('API request failed', 'GET', '/artifacts/' + artifact_ref, 404,
                                                       '{"error": "artifact not found", "status": 404}')
 
-        def upload(client, artifact_name, f, size, *args, **kwargs):
+        def upload(client, artifact_name, f, size, source_url, namespace=None):
             length = 0
             while True:
                 data = f.read(READ_SIZE)

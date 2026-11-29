@@ -12,8 +12,10 @@ below.
 
 The plugin talks to Shaken Fist only through `shakenfist_client`: an
 `apiclient.Client` for the API, and the upload and checksum helpers in
-`shakenfist_client.util`, which is where the 0.7.6 floor on that
-dependency comes from.
+`shakenfist_client.util`. The 0.8.4 floor on that dependency comes
+from `namespace=` on `Client.get_artifact()`, which every import
+passes; the util helpers themselves need only 0.7.6. `pyproject.toml`
+records which release each keyword the import passes arrived in.
 
 ## Import pipeline
 

@@ -46,13 +46,27 @@ dependencies = [
     # parser catches, the standard library's class again.
     "defusedxml >= 0.7.1",         # psf
     "humanize",                    # mit
-    # 0.7.6 is the first release with the file-like object upload and
-    # checksum helpers in shakenfist_client.util that the import uses, but
-    # 0.8.4 is the first with namespace= on Client.get_artifact(), which the
-    # import passes on every run, not only with --namespace. On 0.7.6 an
-    # ordinary import ends in a TypeError traceback. A test asserts the
-    # keyword is on the installed client, so this floor cannot drift from the
-    # code again; every other call the import makes exists in 0.7.6.
+    # The floor is the newest release any *keyword* the import passes needs,
+    # not the newest call it makes: a keyword a release does not have is a
+    # TypeError at the first artifact call, which is the traceback this floor
+    # exists to prevent. Checked against the client's own history, newest
+    # first:
+    #
+    #   0.8.4  namespace= on Client.get_artifact(). 0.8.3's get_artifact()
+    #          takes artifact_ref alone. The import passes this on every run,
+    #          not only with --namespace, so 0.8.4 binds every user: on 0.7.6
+    #          an ordinary import ends in a TypeError traceback.
+    #   0.7.6  source_url= and namespace= on Client.blob_artifact(), namespace=
+    #          on the file-like object upload helper in shakenfist_client.util,
+    #          and that helper and the checksum helpers themselves. Both of
+    #          those keywords are sent by 0.7.6, not merely accepted, so the
+    #          import writes to the namespace it names on any allowed release.
+    #
+    # ClientFloorTestCase asserts each of those keywords is on the installed
+    # client, which catches one a later release drops or renames. It cannot
+    # catch a floor set too low, because CI resolves the newest release rather
+    # than this one, so raising the floor stays a hand check against the
+    # client's history, recorded here as above.
     "shakenfist_client >= 0.8.4",  # apache2
     # The import shows its progress reading each disk with it, as the upload
     # helper in shakenfist_client.util does. shakenfist_client depends on it

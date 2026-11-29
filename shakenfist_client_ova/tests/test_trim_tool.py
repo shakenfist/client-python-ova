@@ -520,6 +520,35 @@ class CommandLineTestCase(testtools.TestCase):
                          self.stderr.getvalue().splitlines())
         self.assertFalse(os.path.exists(self.output))
 
+    def test_a_refusal_escapes_the_descriptor_text_it_quotes(self):
+        # Several refusals quote the descriptor, and a terminal acts on the
+        # control characters in what it is printed. The declared encoding is
+        # the reachable one: _check_encoding() reads it with a regex before
+        # any XML parsing, so the bytes it quotes have passed no
+        # well-formedness check at all. Escaped where the refusal is written
+        # rather than where it is built, so this holds for the others and for
+        # any added later.
+        with open(self.original, 'wb') as f:
+            f.write(b'<?xml version="1.0" encoding="\x1b[2Jus-ascii"?>\n<Envelope/>\n')
+        self.assertEqual(1, tool.main(['--source', SOURCE, self.original, self.output]))
+        self.assertEqual(['error: the descriptor declares encoding \\x1b[2Jus-ascii; only UTF-8 is supported'],
+                         self.stderr.getvalue().splitlines())
+        self.assertNotIn('\x1b', self.stderr.getvalue())
+        self.assertFalse(os.path.exists(self.output))
+
+    def test_a_check_failure_escapes_the_descriptor_text_it_quotes(self):
+        # --check writes its failure through a line of its own, so it needs
+        # escaping of its own: a CheckError quotes the trimmed file's element
+        # names and, when that file cannot be read at all, the whole TrimError
+        # explaining why -- the declared encoding among them.
+        self.assertEqual(0, tool.main(['--source', SOURCE, self.original, self.output]))
+        with open(self.output, 'wb') as f:
+            f.write(b'<?xml version="1.0" encoding="\x1b[2Jus-ascii"?>\n<Envelope/>\n')
+        self.assertEqual(1, tool.main(['--check', self.original, self.output]))
+        self.assertIn('the trimmed file cannot be read: the descriptor declares encoding \\x1b[2Jus-ascii',
+                      self.stderr.getvalue())
+        self.assertNotIn('\x1b', self.stderr.getvalue())
+
 
 VENDOR_FIXTURES = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'fixtures', 'ovf', 'vendor')
 

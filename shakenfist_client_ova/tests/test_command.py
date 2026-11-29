@@ -188,9 +188,14 @@ class ClientFloorTestCase(testtools.TestCase):
     with autospec, which checks each call against the installed client's real
     signature, so a keyword the client does not have fails the test that makes
     the call -- but with a TypeError from inside a CLI run, which does not say
-    that the pin in pyproject.toml is the thing to change. These assertions do,
-    and they are why that pin is 0.8.4: namespace= on get_artifact() arrived
-    there, and the import passes it on every run, not only with --namespace.
+    that the pin in pyproject.toml is the thing to change. These assertions do.
+
+    What they catch is a keyword the *installed* client does not have: one a
+    later release drops or renames. They cannot catch a floor set too low,
+    because CI installs the package with tox, which resolves
+    shakenfist_client >= 0.8.4 to the newest release rather than to 0.8.4. So
+    the floor itself is a hand check against the client's release history,
+    which pyproject.toml records keyword by keyword.
     """
 
     def assertKeyword(self, keyword, callable_):
@@ -1032,6 +1037,54 @@ class NamespaceTestCase(CommandTestCase):
         self.assertEqual([('example-vm-vmdisk1', DISK1, 5, None, None),
                           ('example-vm-vmdisk2', DISK2, 5, None, None)],
                          self.uploads)
+
+    def test_a_namespace_with_a_slash_is_refused(self):
+        # The namespace is interpolated into the source URL the import sends,
+        # where a / would make a URL naming a different namespace and artifact
+        # than the one it was given. Refused where the option enters, before
+        # the archive is opened: the server refuses it too, but only as a
+        # namespace it cannot find, which does not tell a mistyped separator
+        # from a namespace that is genuinely absent.
+        result, client, util = self._import(SMALL, disks=DISKS, args=['--namespace', 'theirs/sub'])
+        self.assertEqual(1, result.exit_code, result.output)
+        self.assertNotIn('Traceback', result.output)
+        self.assertEqual(['The namespace "theirs/sub" contains a /, which a namespace name may not'],
+                         self._lines(result.output))
+        self.assertNothingUploaded(client, util)
+
+    def test_the_callers_own_namespace_is_sent_as_it_was_given(self):
+        # The server refuses a namespace that is neither the caller's own nor
+        # named by a system key, so a caller naming their own namespace is
+        # allowed, and the source URL sent is the one the server would have
+        # written itself. So --namespace mine for a key in mine is the
+        # ordinary run with the namespace stated, and nothing special-cases
+        # it into the no-namespace path.
+        result, client, util = self._import(SMALL, disks=DISKS, args=['--namespace', NAMESPACE])
+        self.assertEqual(0, result.exit_code, result.output)
+        self.assertEqual([mock.call('example-vm-vmdisk1', namespace=NAMESPACE),
+                          mock.call('example-vm-vmdisk2', namespace=NAMESPACE)],
+                         client.get_artifact.call_args_list)
+        self.assertEqual(
+            [('example-vm-vmdisk1', DISK1, 5, 'sf://upload/mine/example-vm-vmdisk1', NAMESPACE),
+             ('example-vm-vmdisk2', DISK2, 5, 'sf://upload/mine/example-vm-vmdisk2', NAMESPACE)],
+            self.uploads)
+
+    def test_an_awkward_artifact_name_reaches_the_source_url_as_it_is(self):
+        # The server builds the same URL by plain interpolation of its own
+        # namespace and the artifact name, with no percent-encoding and no
+        # other normalisation, so a name holding a space or a character
+        # outside ASCII round-trips. Pinned because with --namespace the URL
+        # is sent rather than compared: were the two sides to normalise
+        # differently, the next import's lookup would miss and add a second
+        # artifact of the name, which is the failure this option exists to
+        # remove. Only a / is refused, and _artifact_names() does that.
+        descriptor = synthetic.replace(SMALL, 'ovf:id="example-vm"', 'ovf:id="café vm"')
+        result, client, util = self._import(descriptor, disks=DISKS, args=['--namespace', 'theirs'])
+        self.assertEqual(0, result.exit_code, result.output)
+        self.assertEqual(['café vm-vmdisk1', 'café vm-vmdisk2'],
+                         [upload[0] for upload in self.uploads])
+        self.assertEqual(['sf://upload/theirs/café vm-vmdisk1', 'sf://upload/theirs/café vm-vmdisk2'],
+                         [upload[3] for upload in self.uploads])
 
     def test_an_empty_namespace_reaches_the_import_as_none(self):
         with mock.patch('shakenfist_client_ova.apiclient.Client', autospec=True), \

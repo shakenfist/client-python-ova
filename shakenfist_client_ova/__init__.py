@@ -7,47 +7,19 @@ import os
 from shakenfist_client import apiclient, util
 import sys
 from tqdm import tqdm
-import unicodedata
 
 from shakenfist_client_ova import ovf
 from shakenfist_client_ova.ovf import namespaces
+# The escaping rule lives in its own module because
+# tools/trim-ovf-descriptor.py needs it too, for the descriptor text its
+# refusals quote. Imported under the name the rest of this module already
+# uses, so there is one copy of the rule and one name for it here.
+from shakenfist_client_ova.printable import printable as _printable
 
 
 @click.group(help='OVA commands (via the shakenfist-client-ova plugin)')
 def ova():
     ...
-
-
-def _printable(text):
-    """Text from the OVA made safe to print to a terminal.
-
-    Archive member names and everything read from a descriptor are untrusted,
-    and a terminal acts on the control characters in what it is given: an
-    escape sequence can clear the screen, retitle the window or rewrite what
-    was printed before. So every C0 and C1 control character (U+0000 to
-    U+001F and U+007F to U+009F), except a newline and a tab, is written as a
-    visible escape instead, such as \\x1b for ESC. A format character
-    (Unicode category Cf), which covers the bidirectional overrides and the
-    zero-width characters that make text read differently from how it is
-    stored, is written as \\uXXXX. So is a lone surrogate (category Cs),
-    which is how a member name that is not valid UTF-8 is read, and which
-    could not be printed at all. A backslash is written as two, so that text
-    cannot pass for one of these escapes.
-    """
-    return ''.join(_printable_character(character) for character in str(text))
-
-
-def _printable_character(character):
-    if character == '\\':
-        return '\\\\'
-    if character in '\n\t':
-        return character
-    code = ord(character)
-    if code < 0x20 or 0x7f <= code <= 0x9f:
-        return '\\x%02x' % code
-    if unicodedata.category(character) in ('Cf', 'Cs'):
-        return '\\u%04x' % code if code <= 0xffff else '\\U%08x' % code
-    return character
 
 
 def _mib(size):
@@ -473,6 +445,18 @@ def ova_import(ctx, source=None, namespace=None, accept_eula=False):
     # exists to avoid. Normalised at the one place the option enters, so both
     # sites read it the same way.
     namespace = namespace or None
+
+    # A / in the namespace is refused here, as _artifact_names() refuses one
+    # in an artifact name and for the same reason: the namespace is
+    # interpolated into the source URL the import sends, where a / makes a URL
+    # naming a different namespace and artifact than the one it was given. The
+    # server refuses such a namespace too, since no namespace of that name
+    # exists, but its answer cannot tell a mistyped separator from a namespace
+    # that is genuinely absent. Nothing else about the value is checked: every
+    # other character is interpolated by the server exactly as it is here, so
+    # a name the server knows round-trips whatever is in it.
+    if namespace is not None and '/' in namespace:
+        _refuse('The namespace "%s" contains a /, which a namespace name may not' % namespace)
 
     # The caller's own credentials, whatever --namespace says. Authenticating
     # as the target namespace would need that namespace's own key, which an
