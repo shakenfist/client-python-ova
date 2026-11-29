@@ -281,6 +281,18 @@ def _server_call(description):
         _refuse('%s: %s' % (description, _api_error(e)))
 
 
+def _upload_source_url(namespace, name):
+    """The source URL the server gives an artifact an upload made under name in namespace.
+
+    Written once because two places must agree on it exactly: the comparison
+    in _existing_artifacts() that decides whether an upload may add to an
+    artifact already of that name, and the URL _upload() sends with an import
+    into another namespace. Were the two to differ, the import would make
+    artifacts its own next run would not recognise by name.
+    """
+    return 'sf://upload/%s/%s' % (namespace, name)
+
+
 def _existing_artifacts(client, names, namespace):
     """For each artifact name, the existing artifact an upload under it goes into, or None for a new one.
 
@@ -314,7 +326,7 @@ def _existing_artifacts(client, names, namespace):
         # of the target's without a source URL was not created by an upload.
         if artifact is not None and artifact.get('namespace') != target:
             artifact = None
-        if artifact is not None and artifact.get('source_url') != 'sf://upload/%s/%s' % (target, name):
+        if artifact is not None and artifact.get('source_url') != _upload_source_url(target, name):
             print()
             _refuse('An artifact named %s already exists in the namespace %s, but was not created by an upload, '
                     'so the import cannot add to it: rename or delete the artifact %s first'
@@ -350,13 +362,24 @@ def _upload(client, package, path, names, existing, digests, blob_search, namesp
         print(_printable('%s with size %s, as the artifact %s, %s'
                          % (upload.member, humanize.naturalsize(size), name, destination)))
 
-        source_url = None if namespace is None else 'sf://upload/%s/%s' % (namespace, name)
+        source_url = None if namespace is None else _upload_source_url(namespace, name)
 
         blob = None
         if blob_search:
             print('Searching for a pre-existing blob with this hash...')
             with _server_call('Could not search for a blob holding the disk %s' % upload.member):
-                blob = client.get_blob_by_sha512(computed['sha512'])
+                try:
+                    blob = client.get_blob_by_sha512(computed['sha512'])
+                except apiclient.ResourceNotFoundException:
+                    # A miss. The cluster answers one with an empty body
+                    # today, but its own API documents a 404 for 'blob not
+                    # found', and ResourceNotFoundException is an APIException,
+                    # so _server_call alone would turn the ordinary case -- a
+                    # disk the cluster has never seen -- into a refusal. The
+                    # search only saves an upload the import is ready to do
+                    # anyway, so a miss must never stop it, whichever shape it
+                    # arrives in.
+                    blob = None
 
         if blob:
             print('Disk is already present in the cluster')
@@ -442,6 +465,15 @@ def _import_package(client, package, path, accept_eula, namespace):
                     'licence is printed and the import stops.'))
 @click.pass_context
 def ova_import(ctx, source=None, namespace=None, accept_eula=False):
+    # An empty --namespace is not a namespace. Click accepts one, and the two
+    # places that read it would then disagree: the lookup's fallback to the
+    # caller's namespace treats '' as absent, while the upload's test for None
+    # treats it as a real namespace and sends sf://upload//<name>, a source
+    # URL no later lookup reconstructs -- the duplicate artifact this command
+    # exists to avoid. Normalised at the one place the option enters, so both
+    # sites read it the same way.
+    namespace = namespace or None
+
     # The caller's own credentials, whatever --namespace says. Authenticating
     # as the target namespace would need that namespace's own key, which an
     # admin's system key is not, so the server would refuse it. The target

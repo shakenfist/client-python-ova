@@ -79,26 +79,28 @@ writes to the caller's namespace by default.
 7. **Uploads the disks.** Each disk is uploaded as a blob, or an
    existing blob with the same SHA-512 is reused, and wrapped in an
    artifact named `<system>-<disk>`, from the virtual system's
-   `ovf:id` and the disk's `ovf:diskId`. No source URL is sent, so the
-   server gives each artifact `sf://upload/<namespace>/<artifact name>`.
-   An artifact is identified by its name in the namespace being
-   imported into. Before any disk is read, the import looks each name
-   up and says, for each disk, whether it goes to a new artifact or
-   "into the existing artifact <uuid>". Importing an unchanged disk
-   again adds no version, because the server skips a version whose
-   content matches the latest. An artifact of that namespace's with
-   that name that was not made by an upload, for example one cached
-   from a URL, is refused: rename or delete it first. With
-   `--namespace`, the import does send a source URL, the one the
-   server would have written had that namespace uploaded the disk
-   itself: the server builds the URL from the caller's namespace, so
-   an administrator's import would otherwise leave an artifact that
-   the namespace's own next import would not find by name, and a
-   second artifact of the same name would be made. Each artifact gets two metadata keys, `ova_file`,
-   the OVA's real path with any symlinks resolved, and `ova_member`,
-   the disk's member name. A name containing a `/` is refused before
-   anything is read, because Shaken Fist would refuse it only after
-   the upload.
+   `ovf:id` and the disk's `ovf:diskId`. For an import into your own
+   namespace no source URL is sent, so the server gives each artifact
+   `sf://upload/<namespace>/<artifact name>`. An artifact is
+   identified by its name in the namespace being imported into. Before
+   any disk is read, the import looks each name up and says, for each
+   disk, whether it goes to a new artifact or "into the existing
+   artifact <uuid>". Importing an unchanged disk again adds no
+   version, because the server skips a version whose content matches
+   the latest. An artifact of that namespace with that name that was
+   not made by an upload, for example one cached from a URL, is
+   refused: rename or delete it first. With `--namespace`, the import
+   does send a source URL, the one the server would have written had
+   that namespace uploaded the disk itself: the server builds the URL
+   from the caller's namespace, so an administrator's import would
+   otherwise leave an artifact that the namespace's own next import
+   would not find by name, and a second artifact of the same name
+   would be made. An empty `--namespace` is read as no namespace at
+   all, so it imports into your own. Each artifact gets two metadata
+   keys, `ova_file`, the OVA's real path with any symlinks resolved,
+   and `ova_member`, the disk's member name. A name containing a `/`
+   is refused before anything is read, because Shaken Fist would
+   refuse it only after the upload.
 
 The import does not yet create an instance from what it has parsed.
 
@@ -216,12 +218,14 @@ Every call the import makes to the server is reported the same way, as
 one line naming what the import was doing and what the server
 answered, and exits 1:
 
-* The capability check that asks what the cluster can do, which is the
-  import's first call and so the first place a credential or a
-  connection problem shows up.
+* The check of what the cluster can do, which the client answers from
+  the page it fetched when it was built. A credential or a connection
+  problem therefore shows up before the import runs at all, as
+  `sf-client`'s own one-line error.
 * A lookup of an artifact name that failed, before any disk is read.
-* An artifact of yours with the name that was not made by an upload,
-  which the import cannot add to. Rename or delete it.
+* An artifact of the namespace being imported into with the name that
+  was not made by an upload, which the import cannot add to. Rename or
+  delete it.
 * A search for a blob the cluster already holds for a disk, on a
   cluster that can search by hash.
 * An artifact that could not be made from a blob the cluster already

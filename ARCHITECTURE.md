@@ -33,7 +33,8 @@ works in stages, and the first rule broken is the refusal reported.
    description, handles the licence, and refuses an artifact name
    Shaken Fist would refuse. It then looks up every artifact name
    (`_existing_artifacts()`) before any disk is read, and refuses a
-   same-named artifact of the caller's that no upload made.
+   same-named artifact of the namespace being imported into that no
+   upload made.
 4. **Verify and upload.** Two passes run over the disks. The first,
    `_verify()`, reads every disk once, computing its manifest digest
    and, when the server supports `blob-search-by-hash`, its SHA-512 in

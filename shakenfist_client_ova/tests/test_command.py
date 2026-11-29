@@ -1,4 +1,5 @@
 import contextlib
+import inspect
 import itertools
 import os
 import tarfile
@@ -179,6 +180,35 @@ def _not_found(artifact_ref, namespace=None):
                                               '{"error": "artifact not found", "status": 404}')
 
 
+class ClientFloorTestCase(testtools.TestCase):
+    """The keywords the import passes exist on the installed shakenfist_client.
+
+    Every test below mocks apiclient.Client and shakenfist_client.util, so on
+    their own they confirm only what the import sends. The patches are made
+    with autospec, which checks each call against the installed client's real
+    signature, so a keyword the client does not have fails the test that makes
+    the call -- but with a TypeError from inside a CLI run, which does not say
+    that the pin in pyproject.toml is the thing to change. These assertions do,
+    and they are why that pin is 0.8.4: namespace= on get_artifact() arrived
+    there, and the import passes it on every run, not only with --namespace.
+    """
+
+    def assertKeyword(self, keyword, callable_):
+        self.assertIn(keyword, inspect.signature(callable_).parameters,
+                      '%s has no %s parameter: raise the shakenfist_client floor in pyproject.toml'
+                      % (callable_.__qualname__, keyword))
+
+    def test_get_artifact_takes_a_namespace(self):
+        self.assertKeyword('namespace', apiclient.Client.get_artifact)
+
+    def test_blob_artifact_takes_a_source_url_and_a_namespace(self):
+        self.assertKeyword('source_url', apiclient.Client.blob_artifact)
+        self.assertKeyword('namespace', apiclient.Client.blob_artifact)
+
+    def test_the_upload_helper_takes_a_namespace(self):
+        self.assertKeyword('namespace', shakenfist_util.upload_artifact_with_progress_file_like_object)
+
+
 class CommandTestCase(testtools.TestCase):
     def _import(self, descriptor, args=(), disks=None, algorithm='SHA256', manifest_name='x.mf', certificate=False,
                 extra=(), **kwargs):
@@ -238,8 +268,8 @@ class CommandTestCase(testtools.TestCase):
                 self.n += n
 
         with contextlib.ExitStack() as stack:
-            client_class = stack.enter_context(mock.patch('shakenfist_client_ova.apiclient.Client'))
-            util = stack.enter_context(mock.patch('shakenfist_client_ova.util'))
+            client_class = stack.enter_context(mock.patch('shakenfist_client_ova.apiclient.Client', autospec=True))
+            util = stack.enter_context(mock.patch('shakenfist_client_ova.util', autospec=True))
             stack.enter_context(mock.patch.object(tarfile.TarFile, 'extractfile', recording_extractfile))
             if progress:
                 stack.enter_context(mock.patch('shakenfist_client_ova.tqdm', Progress))
@@ -390,7 +420,7 @@ class ImportCommandTestCase(CommandTestCase):
         # The command builds its own client and hands it to the import, so the
         # only thing it leaves in the context is that client. A namespace key
         # was written here and read nowhere.
-        with mock.patch('shakenfist_client_ova.apiclient.Client') as client_class, \
+        with mock.patch('shakenfist_client_ova.apiclient.Client', autospec=True) as client_class, \
                 mock.patch('shakenfist_client_ova.ovf.open_package'), \
                 mock.patch('shakenfist_client_ova._import_package'):
             obj = {}
@@ -721,6 +751,27 @@ class VerificationTestCase(CommandTestCase):
         self.assertEqual([], self.uploads)
         client.blob_artifact.assert_not_called()
 
+    def test_a_blob_search_miss_as_a_404_uploads_the_disk(self):
+        # The search only saves an upload the import is ready to do anyway, so
+        # a miss must not stop it. The cluster answers a miss with an empty
+        # body today, but its own API documents a 404 for 'blob not found',
+        # and that arrives as a ResourceNotFoundException, which is an
+        # APIException: without its own handler it would refuse every import
+        # of a disk the cluster has not seen, on every cluster that can search
+        # by hash.
+        def configure(client):
+            client.get_blob_by_sha512.side_effect = apiclient.ResourceNotFoundException(
+                'API request failed', 'GET', '/blob_checksums/sha512/x', 404,
+                '{"error": "blob not found", "status": 404}')
+
+        result, client, util = self._import(SMALL, disks=DISKS, blob_search=True, configure=configure)
+        self.assertEqual(0, result.exit_code, result.output)
+        self.assertNotIn('Traceback', result.output)
+        self.assertNotIn('Could not search for a blob', result.output)
+        self.assertNotIn('Disk is already present in the cluster', result.output)
+        self.assertEqual(['example-vm-vmdisk1', 'example-vm-vmdisk2'], [upload[0] for upload in self.uploads])
+        client.blob_artifact.assert_not_called()
+
     def test_a_failed_artifact_from_a_blob_is_one_line(self):
         def configure(client):
             client.blob_artifact.side_effect = apiclient.APIException(
@@ -766,7 +817,7 @@ class VerificationTestCase(CommandTestCase):
 
     def test_a_directory_is_refused_by_click_before_the_archive_is_opened(self):
         with tempfile.TemporaryDirectory() as tmpdir:
-            with mock.patch('shakenfist_client_ova.apiclient.Client'), \
+            with mock.patch('shakenfist_client_ova.apiclient.Client', autospec=True), \
                     mock.patch('shakenfist_client_ova.ovf.open_package') as open_package:
                 result = CliRunner().invoke(ova.ova, ['import', tmpdir], obj={})
         self.assertEqual(2, result.exit_code, result.output)
@@ -874,7 +925,7 @@ class NamespaceTestCase(CommandTestCase):
         # own key, and an admin's system key is not one of its keys, so the
         # server would refuse the authentication. The namespace travels with
         # each artifact call instead.
-        with mock.patch('shakenfist_client_ova.apiclient.Client') as client_class, \
+        with mock.patch('shakenfist_client_ova.apiclient.Client', autospec=True) as client_class, \
                 mock.patch('shakenfist_client_ova.ovf.open_package'), \
                 mock.patch('shakenfist_client_ova._import_package') as import_package:
             with tempfile.NamedTemporaryFile(suffix='.ova') as f:
@@ -935,6 +986,61 @@ class NamespaceTestCase(CommandTestCase):
         self.assertEqual(2, result.output.count(', a new artifact\n'), result.output)
         self.assertNotIn('mine-uuid', result.output)
         self.assertEqual(['example-vm-vmdisk1', 'example-vm-vmdisk2'], [upload[0] for upload in self.uploads])
+
+    def test_an_artifact_not_made_by_an_upload_names_the_target_namespace(self):
+        # The refusal names the namespace being written to, which with
+        # --namespace is not the caller's.
+        result, client, util = self._admin_import(
+            artifact={'uuid': 'cached-uuid', 'namespace': 'theirs',
+                      'source_url': 'https://example.com/disk1.qcow2'})
+        self.assertEqual(1, result.exit_code, result.output)
+        self.assertNotIn('Traceback', result.output)
+        self.assertEqual('An artifact named example-vm-vmdisk1 already exists in the namespace theirs, but was not '
+                         'created by an upload, so the import cannot add to it: rename or delete the artifact '
+                         'cached-uuid first', self._lines(result.output)[-1])
+        self.assertNoArtifacts(client, util)
+
+    def test_a_403_on_the_first_lookup_is_one_line(self):
+        # What a caller who is not authenticated against system actually
+        # meets: the server refuses the namespace on the first artifact call.
+        def configure(client):
+            client.namespace = 'mine'
+            client.get_artifact.side_effect = lambda name, namespace=None: _raise(
+                apiclient.UnauthorizedException('API request failed', 'GET', '/artifacts/' + name, 403,
+                                                '{"error": "you cannot read artifacts in that namespace"}'))
+
+        result, client, util = self._import(SMALL, disks=DISKS, args=['--namespace', 'theirs'], configure=configure)
+        self.assertEqual(1, result.exit_code, result.output)
+        self.assertNotIn('Traceback', result.output)
+        self.assertEqual('Could not look up the artifact example-vm-vmdisk1: the server answered 403: '
+                         'you cannot read artifacts in that namespace', self._lines(result.output)[-1])
+        self.assertNoDiskRead()
+        self.assertNoArtifacts(client, util)
+
+    def test_an_empty_namespace_is_no_namespace(self):
+        # Click accepts --namespace '', and the two places that read it would
+        # disagree about it: the lookup's fallback treats it as absent, while
+        # the upload's test for None would treat it as a real namespace and
+        # send a source URL of sf://upload//<name>, which no later lookup
+        # reconstructs. It is normalised to None where the option enters, so
+        # the run is the ordinary one in every respect.
+        result, client, util = self._import(SMALL, disks=DISKS, args=['--namespace', ''])
+        self.assertEqual(0, result.exit_code, result.output)
+        self.assertEqual([mock.call('example-vm-vmdisk1', namespace=None),
+                          mock.call('example-vm-vmdisk2', namespace=None)],
+                         client.get_artifact.call_args_list)
+        self.assertEqual([('example-vm-vmdisk1', DISK1, 5, None, None),
+                          ('example-vm-vmdisk2', DISK2, 5, None, None)],
+                         self.uploads)
+
+    def test_an_empty_namespace_reaches_the_import_as_none(self):
+        with mock.patch('shakenfist_client_ova.apiclient.Client', autospec=True), \
+                mock.patch('shakenfist_client_ova.ovf.open_package'), \
+                mock.patch('shakenfist_client_ova._import_package') as import_package:
+            with tempfile.NamedTemporaryFile(suffix='.ova') as f:
+                result = CliRunner().invoke(ova.ova, ['import', f.name, '--namespace', ''], obj={})
+        self.assertEqual(0, result.exit_code, result.output)
+        self.assertIsNone(import_package.call_args[0][-1])
 
 
 class UntrustedTextTestCase(CommandTestCase):

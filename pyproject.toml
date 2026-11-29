@@ -47,8 +47,13 @@ dependencies = [
     "defusedxml >= 0.7.1",         # psf
     "humanize",                    # mit
     # 0.7.6 is the first release with the file-like object upload and
-    # checksum helpers in shakenfist_client.util that the import uses.
-    "shakenfist_client >= 0.7.6",  # apache2
+    # checksum helpers in shakenfist_client.util that the import uses, but
+    # 0.8.4 is the first with namespace= on Client.get_artifact(), which the
+    # import passes on every run, not only with --namespace. On 0.7.6 an
+    # ordinary import ends in a TypeError traceback. A test asserts the
+    # keyword is on the installed client, so this floor cannot drift from the
+    # code again; every other call the import makes exists in 0.7.6.
+    "shakenfist_client >= 0.8.4",  # apache2
     # The import shows its progress reading each disk with it, as the upload
     # helper in shakenfist_client.util does. shakenfist_client depends on it
     # too, but the import uses it directly, so it is declared here.
