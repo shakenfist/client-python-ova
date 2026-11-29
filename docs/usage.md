@@ -201,12 +201,24 @@ is one that ends early. Each of these also prints one line and exits
 * A delta disk (`ovf:parentRef`), which holds only the changes from
   its parent and alone would not boot: `DeltaDiskError`.
 
-Three more refusals come from the server rather than the OVA. Each
-prints one line and exits 1:
+The rest of the refusals come from the server rather than the OVA.
+Every call the import makes to the server is reported the same way, as
+one line naming what the import was doing and what the server
+answered, and exits 1:
 
+* The capability check that asks what the cluster can do, which is the
+  import's first call and so the first place a credential or a
+  connection problem shows up.
 * A lookup of an artifact name that failed, before any disk is read.
 * An artifact of yours with the name that was not made by an upload,
   which the import cannot add to. Rename or delete it.
+* A search for a blob the cluster already holds for a disk, on a
+  cluster that can search by hash.
+* An artifact that could not be made from a blob the cluster already
+  held, so the disk was not uploaded again.
+* An upload that failed. The client retries a chunk five times before
+  giving up, so this is the server refusing the upload rather than a
+  single bad chunk.
 * A metadata update that failed after the disk had landed. The line
   names the artifact the disk is in, so the metadata can be set by
   hand. The import stops there, so the OVA's later disks are not

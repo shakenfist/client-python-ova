@@ -386,6 +386,19 @@ class ImportCommandTestCase(CommandTestCase):
         self.assertIn('    hostname (Host name)', result.output)
         self.assertIn('    dns (DNS)', result.output)
 
+    def test_the_import_leaves_nothing_in_the_click_context(self):
+        # The command builds its own client and hands it to the import, so the
+        # only thing it leaves in the context is that client. A namespace key
+        # was written here and read nowhere.
+        with mock.patch('shakenfist_client_ova.apiclient.Client') as client_class, \
+                mock.patch('shakenfist_client_ova.ovf.open_package'), \
+                mock.patch('shakenfist_client_ova._import_package'):
+            obj = {}
+            with tempfile.NamedTemporaryFile(suffix='.ova') as f:
+                result = CliRunner().invoke(ova.ova, ['import', f.name, '--namespace', 'theirs'], obj=obj)
+        self.assertEqual(0, result.exit_code, result.output)
+        self.assertEqual({'CLIENT': client_class.return_value}, obj)
+
 
 class ArchiveSummaryTestCase(CommandTestCase):
     def test_two_disks_with_a_manifest_and_a_certificate(self):
@@ -677,6 +690,61 @@ class VerificationTestCase(CommandTestCase):
         self.assertNotIn('Checking disk images', result.output)
         self.assertNoDiskRead()
         self.assertNoArtifacts(client, util)
+        client.set_artifact_metadata_item.assert_not_called()
+
+    def test_a_failed_capability_check_is_one_line_before_any_read(self):
+        def configure(client):
+            client.check_capability.side_effect = apiclient.ServiceUnavailableException(
+                'API request failed', 'GET', '/', 503, '{"error": "the cluster is starting up"}')
+
+        result, client, util = self._import(SMALL, disks=DISKS, configure=configure)
+        self.assertEqual(1, result.exit_code, result.output)
+        self.assertNotIn('Traceback', result.output)
+        self.assertEqual('Could not ask the server what it can do: the server answered 503: '
+                         'the cluster is starting up', self._lines(result.output)[-1])
+        self.assertNoDiskRead()
+        self.assertNoArtifacts(client, util)
+
+    def test_a_failed_blob_search_is_one_line(self):
+        # A 502, which sf-client does not map to an exception of its own, so
+        # this is the status that used to reach the terminal as a traceback.
+        def configure(client):
+            client.get_blob_by_sha512.side_effect = apiclient.APIException(
+                'API request failed', 'GET', '/blob_checksums/sha512/x', 502, '<html>Bad gateway</html>')
+
+        result, client, util = self._import(SMALL, disks=DISKS, blob_search=True, configure=configure)
+        self.assertEqual(1, result.exit_code, result.output)
+        self.assertNotIn('Traceback', result.output)
+        self.assertEqual('Could not search for a blob holding the disk disk1.vmdk: the server answered 502: '
+                         '<html>Bad gateway</html>', self._lines(result.output)[-1])
+        self.assertEqual([], self.uploads)
+        client.blob_artifact.assert_not_called()
+
+    def test_a_failed_artifact_from_a_blob_is_one_line(self):
+        def configure(client):
+            client.blob_artifact.side_effect = apiclient.APIException(
+                'API request failed', 'POST', '/artifacts/upload/example-vm-vmdisk1', 429, '')
+
+        result, client, util = self._import(SMALL, disks=DISKS, blob_search=True, blob={'uuid': 'blob-uuid'},
+                                            configure=configure)
+        self.assertEqual(1, result.exit_code, result.output)
+        self.assertNotIn('Traceback', result.output)
+        self.assertEqual('The disk disk1.vmdk is already in the cluster, but the artifact example-vm-vmdisk1 was '
+                         'not created from it: the server answered 429: API request failed',
+                         self._lines(result.output)[-1])
+        self.assertEqual([], self.uploads)
+        client.set_artifact_metadata_item.assert_not_called()
+
+    def test_a_failed_upload_is_one_line(self):
+        def upload(client, name, f, size, source_url):
+            raise apiclient.APIException('API request failed', 'POST', '/uploads/x/data', 502,
+                                         '<html>Bad gateway</html>')
+
+        result, client, util = self._import(SMALL, disks=DISKS, upload=upload)
+        self.assertEqual(1, result.exit_code, result.output)
+        self.assertNotIn('Traceback', result.output)
+        self.assertEqual('The disk disk1.vmdk was not uploaded as the artifact example-vm-vmdisk1: the server '
+                         'answered 502: <html>Bad gateway</html>', self._lines(result.output)[-1])
         client.set_artifact_metadata_item.assert_not_called()
 
     def test_a_failed_metadata_update_is_one_line(self):

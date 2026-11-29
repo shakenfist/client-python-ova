@@ -1,4 +1,5 @@
 import click
+import contextlib
 import humanize
 import json
 import math
@@ -261,6 +262,25 @@ def _api_error(e):
     return 'the server answered %s: %s' % (e.status_code, reason)
 
 
+@contextlib.contextmanager
+def _server_call(description):
+    """Report a server refusal as description and what the server said, and exit 1.
+
+    Every call the import makes to the server goes through here, or through a
+    handler of its own where it has something else to say. Without one, a
+    status sf-client maps itself, such as a 403, reaches the terminal as that
+    mapping's own sentence, which does not say which step of the import
+    failed; a status it does not map, such as a 502 from a proxy in front of
+    the cluster, raises the base APIException, which nothing catches, and the
+    user gets a traceback.
+    """
+    try:
+        yield
+    except apiclient.APIException as e:
+        print()
+        _refuse('%s: %s' % (description, _api_error(e)))
+
+
 def _existing_artifacts(client, names):
     """For each artifact name, the existing artifact an upload under it goes into, or None for a new one.
 
@@ -322,13 +342,17 @@ def _upload(client, package, path, names, existing, digests, blob_search):
         blob = None
         if blob_search:
             print('Searching for a pre-existing blob with this hash...')
-            blob = client.get_blob_by_sha512(computed['sha512'])
+            with _server_call('Could not search for a blob holding the disk %s' % upload.member):
+                blob = client.get_blob_by_sha512(computed['sha512'])
 
         if blob:
             print('Disk is already present in the cluster')
-            artifact = client.blob_artifact(name, blob['uuid'])
+            with _server_call('The disk %s is already in the cluster, but the artifact %s was not created from it'
+                              % (upload.member, name)):
+                artifact = client.blob_artifact(name, blob['uuid'])
         else:
-            with package.open_member(upload.member) as f:
+            with package.open_member(upload.member) as f, \
+                    _server_call('The disk %s was not uploaded as the artifact %s' % (upload.member, name)):
                 artifact = util.upload_artifact_with_progress_file_like_object(client, name, f, size, None)
         print('Disk artifact is %s' % artifact['uuid'])
 
@@ -381,7 +405,8 @@ def _import_package(client, package, path, accept_eula):
                 '    %s' % (prop.key if not prop.label else '%s (%s)' % (prop.key, prop.label))))
 
     names = _artifact_names(package, name)
-    blob_search = client.check_capability('blob-search-by-hash')
+    with _server_call('Could not ask the server what it can do'):
+        blob_search = client.check_capability('blob-search-by-hash')
     existing = _existing_artifacts(client, names)
     try:
         # Every disk is checked before any is uploaded, so that a corrupt
@@ -403,7 +428,6 @@ def _import_package(client, package, path, accept_eula):
                     'licence is printed and the import stops.'))
 @click.pass_context
 def ova_import(ctx, source=None, namespace=None, accept_eula=False):
-    ctx.obj['namespace'] = namespace
     ctx.obj['CLIENT'] = apiclient.Client(
         async_strategy=apiclient.ASYNC_CONTINUE, namespace=namespace)
 
