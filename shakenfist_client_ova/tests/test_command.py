@@ -11,7 +11,8 @@ from shakenfist_client import util as shakenfist_util
 import testtools
 
 import shakenfist_client_ova as ova
-from shakenfist_client_ova import _envelope_summary, _hardware_summary, ovf
+from shakenfist_client_ova import _envelope_summary, _hardware_summary, _NAMESPACE_VERSIONS, ovf
+from shakenfist_client_ova.ovf import namespaces
 from shakenfist_client_ova.tests import synthetic
 
 
@@ -75,6 +76,14 @@ class SummaryTestCase(testtools.TestCase):
         envelope = ovf.parse_descriptor(data.replace(b' ovf:version="2.0"', b''))
         self.assertIsNone(envelope.version)
         self.assertEqual('    Version: not stated (2.x, from the envelope namespace)', _envelope_summary(envelope)[0])
+
+    def test_every_envelope_namespace_the_parser_reads_has_a_version(self):
+        # _NAMESPACE_VERSIONS is indexed without a fallback, so an envelope
+        # namespace added to the parser's OVF_ENVELOPES without an entry here
+        # would make the summary of a descriptor that states no ovf:version
+        # raise KeyError, and the user would see a traceback where the summary
+        # should be.
+        self.assertEqual(namespaces.OVF_ENVELOPES, frozenset(_NAMESPACE_VERSIONS))
 
     def test_envelope_summary_names_the_product_but_not_its_prose(self):
         envelope = ovf.parse_descriptor(_fixture('handwritten/product-and-eula.ovf'))

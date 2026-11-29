@@ -105,6 +105,9 @@ def _unset_properties(envelope):
 
 # The OVF version each envelope namespace the parser reads stands for. The
 # namespace names only the major version, so a minor one is never inferred.
+# _version_summary() indexes this table without a fallback, so a test pins it
+# to namespaces.OVF_ENVELOPES: an envelope namespace the parser reads always
+# has an entry here.
 _NAMESPACE_VERSIONS = {
     namespaces.OVF_1: '1.x',
     namespaces.OVF_2: '2.x',
