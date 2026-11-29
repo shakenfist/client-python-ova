@@ -353,11 +353,18 @@ class ApplianceCorpusTestCase(testtools.TestCase):
         """
         uploads = []
 
-        def not_found(artifact_ref):
+        # Keyword for keyword with the import's own calls, not **kwargs: a
+        # stub that swallows anything would stop pinning the call shape, and
+        # this tier keeps its own copy of these stubs rather than sharing the
+        # unit tier's (see the phase 6 push audit), so a new keyword has to be
+        # added in both places. autospec on the patches below catches a
+        # keyword the installed client does not have; only the stub's own
+        # signature catches one it does.
+        def not_found(artifact_ref, namespace=None):
             raise apiclient.ResourceNotFoundException('API request failed', 'GET', '/artifacts/' + artifact_ref, 404,
                                                       '{"error": "artifact not found", "status": 404}')
 
-        def upload(client, artifact_name, f, size, *args, **kwargs):
+        def upload(client, artifact_name, f, size, source_url, namespace=None):
             length = 0
             while True:
                 data = f.read(READ_SIZE)
@@ -368,14 +375,15 @@ class ApplianceCorpusTestCase(testtools.TestCase):
             return {'uuid': 'uploaded-' + artifact_name}
 
         with contextlib.ExitStack() as stack:
-            client_class = stack.enter_context(mock.patch('shakenfist_client_ova.apiclient.Client'))
-            util = stack.enter_context(mock.patch('shakenfist_client_ova.util'))
+            client_class = stack.enter_context(mock.patch('shakenfist_client_ova.apiclient.Client', autospec=True))
+            util = stack.enter_context(mock.patch('shakenfist_client_ova.util', autospec=True))
             stack.enter_context(mock.patch('shakenfist_client_ova.tqdm', _Progress))
             client = client_class.return_value
             client.namespace = NAMESPACE
             client.check_capability.return_value = False
             client.get_artifact.side_effect = not_found
-            client.blob_artifact.side_effect = lambda name, blob_uuid: {'uuid': 'blob-' + name}
+            client.blob_artifact.side_effect = (
+                lambda name, blob_uuid, source_url=None, namespace=None: {'uuid': 'blob-' + name})
             client.set_artifact_metadata_item.return_value = None
             util.upload_artifact_with_progress_file_like_object.side_effect = upload
             result = CliRunner().invoke(ova.ova, ['import', path, '--accept-eula'], obj={})

@@ -7,7 +7,27 @@ sf-client ova import appliance.ova
 ```
 
 An administrator can import into a namespace other than their own
-with `--namespace <name>`.
+with `--namespace <name>`. The command still authenticates as you,
+not as that namespace, and names the namespace in each artifact call.
+The server allows that for a caller authenticated against `system`,
+and for any caller naming their own namespace; naming anyone else's
+without a `system` key is answered as a namespace that does not
+exist. So a namespace's own key does not need `--namespace`, since an
+import writes to the caller's namespace by default, and passing its
+own namespace changes nothing about what is written. A name
+containing a `/` is refused before the archive is opened, because the
+namespace is interpolated into the source URL described next.
+
+With `--namespace`, the import sends the source URL for each artifact
+rather than letting the server write one, because the server builds
+that URL from the *caller's* namespace. The format is the server's,
+`sf://upload/<namespace>/<artifact name>`, interpolated here exactly
+as the server interpolates it and with no escaping on either side,
+and it has to stay that way byte for byte: an import whose URL
+differed would make artifacts its own next run would not find by
+name, and would add a second artifact of each name instead. A change
+to the server's scheme breaks that round trip and must be matched
+here.
 
 ## What an import does today
 
@@ -75,20 +95,28 @@ with `--namespace <name>`.
 7. **Uploads the disks.** Each disk is uploaded as a blob, or an
    existing blob with the same SHA-512 is reused, and wrapped in an
    artifact named `<system>-<disk>`, from the virtual system's
-   `ovf:id` and the disk's `ovf:diskId`. No source URL is sent, so the
-   server gives each artifact `sf://upload/<namespace>/<artifact name>`.
-   An artifact is identified by its name in your namespace. Before any
-   disk is read, the import looks each name up and says, for each disk,
-   whether it goes to a new artifact or "into the existing artifact
-   <uuid>". Importing an unchanged disk again adds no
+   `ovf:id` and the disk's `ovf:diskId`. For an import into your own
+   namespace no source URL is sent, so the server gives each artifact
+   `sf://upload/<namespace>/<artifact name>`. An artifact is
+   identified by its name in the namespace being imported into. Before
+   any disk is read, the import looks each name up and says, for each
+   disk, whether it goes to a new artifact or "into the existing
+   artifact <uuid>". Importing an unchanged disk again adds no
    version, because the server skips a version whose content matches
-   the latest. An artifact of yours with that name that was not made
-   by an upload, for example one cached from a URL, is refused: rename
-   or delete it first. Each artifact gets two metadata keys, `ova_file`,
-   the OVA's real path with any symlinks resolved, and `ova_member`,
-   the disk's member name. A name containing a `/` is refused before
-   anything is read, because Shaken Fist would refuse it only after
-   the upload.
+   the latest. An artifact of that namespace with that name that was
+   not made by an upload, for example one cached from a URL, is
+   refused: rename or delete it first. With `--namespace`, the import
+   does send a source URL, the one the server would have written had
+   that namespace uploaded the disk itself: the server builds the URL
+   from the caller's namespace, so an administrator's import would
+   otherwise leave an artifact that the namespace's own next import
+   would not find by name, and a second artifact of the same name
+   would be made. An empty `--namespace` is read as no namespace at
+   all, so it imports into your own. Each artifact gets two metadata
+   keys, `ova_file`, the OVA's real path with any symlinks resolved,
+   and `ova_member`, the disk's member name. A name containing a `/`
+   is refused before anything is read, because Shaken Fist would
+   refuse it only after the upload.
 
 The import does not yet create an instance from what it has parsed.
 
@@ -201,12 +229,28 @@ is one that ends early. Each of these also prints one line and exits
 * A delta disk (`ovf:parentRef`), which holds only the changes from
   its parent and alone would not boot: `DeltaDiskError`.
 
-Three more refusals come from the server rather than the OVA. Each
-prints one line and exits 1:
+The rest of the refusals come from the server rather than the OVA.
+Every call the import makes to the server is reported the same way, as
+one line naming what the import was doing and what the server
+answered, and exits 1:
 
+* The check of what the cluster can do. The client normally answers
+  this from the page it fetched when it was built, so a credential or
+  a connection problem shows up before the import runs at all, as
+  `sf-client`'s own one-line error, and this refusal is not reached.
+  The import reports a server answer here only if a future client
+  fetches that page afresh.
 * A lookup of an artifact name that failed, before any disk is read.
-* An artifact of yours with the name that was not made by an upload,
-  which the import cannot add to. Rename or delete it.
+* An artifact of the namespace being imported into with the name that
+  was not made by an upload, which the import cannot add to. Rename or
+  delete it.
+* A search for a blob the cluster already holds for a disk, on a
+  cluster that can search by hash.
+* An artifact that could not be made from a blob the cluster already
+  held, so the disk was not uploaded again.
+* An upload that failed. The client retries a chunk five times before
+  giving up, so this is the server refusing the upload rather than a
+  single bad chunk.
 * A metadata update that failed after the disk had landed. The line
   names the artifact the disk is in, so the metadata can be set by
   hand. The import stops there, so the OVA's later disks are not

@@ -42,9 +42,11 @@ import xml.sax.handler
 import xml.sax.xmlreader
 
 from defusedxml import expatreader
+from defusedxml.common import DefusedXmlException
 
 from shakenfist_client_ova.ovf import namespaces, prose
 from shakenfist_client_ova.ovf.prose import PROSE_ELEMENTS
+from shakenfist_client_ova.printable import printable
 
 
 ENVELOPE_NAMESPACES = (namespaces.OVF_0_9, namespaces.OVF_1, namespaces.OVF_2)
@@ -384,6 +386,13 @@ def find_spans(data):
         reader.parse(source)
     except xml.sax.SAXParseException as e:
         raise TrimError('the descriptor is not well-formed XML: %s' % e)
+    except DefusedXmlException as e:
+        # The protected reader refuses a document type declaration, an entity
+        # declaration or an external reference by raising from inside expat's
+        # handler, so the refusal does not come back as a SAXParseException.
+        # Nothing here expands entities, so the refusal is right; only its
+        # presentation is this tool's business.
+        raise TrimError('the descriptor is refused by the protected XML parser: %s' % e)
 
     # A span inside another is subsumed by it: prose inside an emptied
     # element, or anything inside prose. No other overlap is possible.
@@ -602,11 +611,20 @@ def main(argv=None):
             trimmed = trim(original, args.source)
             with open(args.other, 'wb') as f:
                 f.write(trimmed)
+    # Escaped here, at the one place a refusal reaches a terminal, rather than
+    # where each message is built. Several of them quote the descriptor, which
+    # is a vendor file and only semi-trusted: an attribute name, a declared
+    # encoding, and the entity name, system id and public id that defusedxml's
+    # refusals carry. A terminal acts on the control characters in what it is
+    # printed, so an escape sequence in any of those would reach it. Escaping
+    # at the boundary covers every message, including ones added later, which
+    # is why it is not done at the raise sites. The exceptions themselves keep
+    # their unescaped text, which is what the tests read.
     except CheckError as e:
-        sys.stderr.write('%s: check failed at %s\n' % (args.other, e))
+        sys.stderr.write('%s: check failed at %s\n' % (args.other, printable(e)))
         return 1
     except (TrimError, OSError) as e:
-        sys.stderr.write('error: %s\n' % e)
+        sys.stderr.write('error: %s\n' % printable(e))
         return 1
     return 0
 

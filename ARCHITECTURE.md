@@ -12,8 +12,10 @@ below.
 
 The plugin talks to Shaken Fist only through `shakenfist_client`: an
 `apiclient.Client` for the API, and the upload and checksum helpers in
-`shakenfist_client.util`, which is where the 0.7.6 floor on that
-dependency comes from.
+`shakenfist_client.util`. The 0.8.4 floor on that dependency comes
+from `namespace=` on `Client.get_artifact()`, which every import
+passes; the util helpers themselves need only 0.7.6. `pyproject.toml`
+records which release each keyword the import passes arrived in.
 
 ## Import pipeline
 
@@ -33,7 +35,8 @@ works in stages, and the first rule broken is the refusal reported.
    description, handles the licence, and refuses an artifact name
    Shaken Fist would refuse. It then looks up every artifact name
    (`_existing_artifacts()`) before any disk is read, and refuses a
-   same-named artifact of the caller's that no upload made.
+   same-named artifact of the namespace being imported into that no
+   upload made.
 4. **Verify and upload.** Two passes run over the disks. The first,
    `_verify()`, reads every disk once, computing its manifest digest
    and, when the server supports `blob-search-by-hash`, its SHA-512 in
