@@ -281,50 +281,61 @@ def _server_call(description):
         _refuse('%s: %s' % (description, _api_error(e)))
 
 
-def _existing_artifacts(client, names):
+def _existing_artifacts(client, names, namespace):
     """For each artifact name, the existing artifact an upload under it goes into, or None for a new one.
 
-    An artifact is identified by its name in the caller's namespace. A name is
-    looked up across every artifact the caller can see, which includes shared
-    artifacts and those of namespaces that trust the caller, but the caller's
-    own namespace is searched first. So an artifact found anywhere else is not
-    the one an upload goes into, and the upload makes a new artifact instead.
+    An artifact is identified by its name in the namespace the disks are
+    imported into: the caller's own, or the one --namespace named. Without a
+    namespace, a name is looked up across every artifact the caller can see,
+    which includes shared artifacts and those of namespaces that trust the
+    caller, but the caller's own namespace is searched first. So an artifact
+    found anywhere else is not the one an upload goes into, and the upload
+    makes a new artifact instead. With a namespace, the server looks the name
+    up in that namespace alone.
 
     The server finds the artifact an upload goes into by the source URL it
-    gives uploads, made from the namespace and the name. An artifact of the
-    caller's with the name but another source URL, such as one cached from a
-    URL, would not be found, and the upload would make a second artifact of
+    gives uploads, made from the namespace and the name. An artifact of that
+    namespace's with the name but another source URL, such as one cached from
+    a URL, would not be found, and the upload would make a second artifact of
     that name, which the name would then no longer look up. So that is refused.
     """
+    target = namespace or client.namespace
     existing = []
     for name in names:
         try:
-            artifact = client.get_artifact(name)
+            artifact = client.get_artifact(name, namespace=namespace)
         except apiclient.ResourceNotFoundException:
             artifact = None
         except apiclient.APIException as e:
             print()
             _refuse('Could not look up the artifact %s: %s' % (name, _api_error(e)))
         # A server that leaves either field out is answered as for any other
-        # value: an artifact without a namespace is not the caller's, and one
-        # of the caller's without a source URL was not created by an upload.
-        if artifact is not None and artifact.get('namespace') != client.namespace:
+        # value: an artifact without a namespace is not the target's, and one
+        # of the target's without a source URL was not created by an upload.
+        if artifact is not None and artifact.get('namespace') != target:
             artifact = None
-        if artifact is not None and artifact.get('source_url') != 'sf://upload/%s/%s' % (client.namespace, name):
+        if artifact is not None and artifact.get('source_url') != 'sf://upload/%s/%s' % (target, name):
             print()
             _refuse('An artifact named %s already exists in the namespace %s, but was not created by an upload, '
                     'so the import cannot add to it: rename or delete the artifact %s first'
-                    % (name, client.namespace, artifact['uuid']))
+                    % (name, target, artifact['uuid']))
         existing.append(artifact)
     return existing
 
 
-def _upload(client, package, path, names, existing, digests, blob_search):
+def _upload(client, package, path, names, existing, digests, blob_search, namespace):
     """Upload each disk, or reuse the blob already holding it, as one artifact per disk.
 
     The server gives each artifact its source URL. Where the disk came from is
     recorded in the artifact's metadata instead, as ova_file, the OVA's real
     path, and ova_member, the disk's member name.
+
+    An import into another namespace sends that namespace with each artifact
+    call, and with it the source URL. The server builds a source URL from the
+    *caller's* namespace, so an admin's import would otherwise leave the
+    namespace an artifact that namespace's own next import would not find, and
+    a second artifact of the same name would be made. The URL sent is the one
+    the server would have written had the namespace uploaded the disk itself.
     """
     print()
     print('Uploading disk images...')
@@ -339,6 +350,8 @@ def _upload(client, package, path, names, existing, digests, blob_search):
         print(_printable('%s with size %s, as the artifact %s, %s'
                          % (upload.member, humanize.naturalsize(size), name, destination)))
 
+        source_url = None if namespace is None else 'sf://upload/%s/%s' % (namespace, name)
+
         blob = None
         if blob_search:
             print('Searching for a pre-existing blob with this hash...')
@@ -349,11 +362,12 @@ def _upload(client, package, path, names, existing, digests, blob_search):
             print('Disk is already present in the cluster')
             with _server_call('The disk %s is already in the cluster, but the artifact %s was not created from it'
                               % (upload.member, name)):
-                artifact = client.blob_artifact(name, blob['uuid'])
+                artifact = client.blob_artifact(name, blob['uuid'], source_url=source_url, namespace=namespace)
         else:
             with package.open_member(upload.member) as f, \
                     _server_call('The disk %s was not uploaded as the artifact %s' % (upload.member, name)):
-                artifact = util.upload_artifact_with_progress_file_like_object(client, name, f, size, None)
+                artifact = util.upload_artifact_with_progress_file_like_object(
+                    client, name, f, size, source_url, namespace=namespace)
         print('Disk artifact is %s' % artifact['uuid'])
 
         try:
@@ -365,7 +379,7 @@ def _upload(client, package, path, names, existing, digests, blob_search):
                     % (upload.member, artifact['uuid'], _api_error(e)))
 
 
-def _import_package(client, package, path, accept_eula):
+def _import_package(client, package, path, accept_eula, namespace):
     """Describe an opened OVA, stop if it cannot be imported as it is, and then verify and upload its disks."""
     print('Archive members:')
     for line in _archive_summary(package):
@@ -407,12 +421,12 @@ def _import_package(client, package, path, accept_eula):
     names = _artifact_names(package, name)
     with _server_call('Could not ask the server what it can do'):
         blob_search = client.check_capability('blob-search-by-hash')
-    existing = _existing_artifacts(client, names)
+    existing = _existing_artifacts(client, names, namespace)
     try:
         # Every disk is checked before any is uploaded, so that a corrupt
         # second disk does not leave the first behind as an artifact.
         digests = _verify(package, blob_search)
-        _upload(client, package, path, names, existing, digests, blob_search)
+        _upload(client, package, path, names, existing, digests, blob_search, namespace)
     except ovf.OVFError as e:
         print()
         _refuse(e)
@@ -421,22 +435,26 @@ def _import_package(client, package, path, accept_eula):
 @ova.command(name='import', help='Import an OVA file')
 @click.argument('source', type=click.Path(exists=True, dir_okay=False, readable=True))
 @click.option('--namespace', type=click.STRING,
-              help=('If you are an admin, you can import the OVA into a '
-                    'different namespace.'))
+              help=('Import the OVA into a different namespace. You must be '
+                    'authenticated against the system namespace to do this.'))
 @click.option('--accept-eula', is_flag=True,
               help=('Accept the licence agreement of an appliance that has one. Without this the '
                     'licence is printed and the import stops.'))
 @click.pass_context
 def ova_import(ctx, source=None, namespace=None, accept_eula=False):
-    ctx.obj['CLIENT'] = apiclient.Client(
-        async_strategy=apiclient.ASYNC_CONTINUE, namespace=namespace)
+    # The caller's own credentials, whatever --namespace says. Authenticating
+    # as the target namespace would need that namespace's own key, which an
+    # admin's system key is not, so the server would refuse it. The target
+    # namespace travels with each artifact call instead, which the server
+    # allows a system caller.
+    ctx.obj['CLIENT'] = apiclient.Client(async_strategy=apiclient.ASYNC_CONTINUE)
 
     try:
         package = ovf.open_package(source)
     except ovf.OVFError as e:
         _refuse(e)
     with package:
-        _import_package(ctx.obj['CLIENT'], package, os.path.realpath(source), accept_eula)
+        _import_package(ctx.obj['CLIENT'], package, os.path.realpath(source), accept_eula, namespace)
 
 
 ova.add_command(ova_import)

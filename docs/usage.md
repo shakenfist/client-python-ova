@@ -7,7 +7,11 @@ sf-client ova import appliance.ova
 ```
 
 An administrator can import into a namespace other than their own
-with `--namespace <name>`.
+with `--namespace <name>`. The command still authenticates as you,
+not as that namespace, and names the namespace in each artifact call,
+which the server allows a caller authenticated against `system`. A
+namespace's own key does not need `--namespace`, since an import
+writes to the caller's namespace by default.
 
 ## What an import does today
 
@@ -77,14 +81,20 @@ with `--namespace <name>`.
    artifact named `<system>-<disk>`, from the virtual system's
    `ovf:id` and the disk's `ovf:diskId`. No source URL is sent, so the
    server gives each artifact `sf://upload/<namespace>/<artifact name>`.
-   An artifact is identified by its name in your namespace. Before any
-   disk is read, the import looks each name up and says, for each disk,
-   whether it goes to a new artifact or "into the existing artifact
-   <uuid>". Importing an unchanged disk again adds no
-   version, because the server skips a version whose content matches
-   the latest. An artifact of yours with that name that was not made
-   by an upload, for example one cached from a URL, is refused: rename
-   or delete it first. Each artifact gets two metadata keys, `ova_file`,
+   An artifact is identified by its name in the namespace being
+   imported into. Before any disk is read, the import looks each name
+   up and says, for each disk, whether it goes to a new artifact or
+   "into the existing artifact <uuid>". Importing an unchanged disk
+   again adds no version, because the server skips a version whose
+   content matches the latest. An artifact of that namespace's with
+   that name that was not made by an upload, for example one cached
+   from a URL, is refused: rename or delete it first. With
+   `--namespace`, the import does send a source URL, the one the
+   server would have written had that namespace uploaded the disk
+   itself: the server builds the URL from the caller's namespace, so
+   an administrator's import would otherwise leave an artifact that
+   the namespace's own next import would not find by name, and a
+   second artifact of the same name would be made. Each artifact gets two metadata keys, `ova_file`,
    the OVA's real path with any symlinks resolved, and `ova_member`,
    the disk's member name. A name containing a `/` is refused before
    anything is read, because Shaken Fist would refuse it only after

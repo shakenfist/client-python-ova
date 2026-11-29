@@ -173,7 +173,7 @@ def _archive(members, **kwargs):
     return lambda path: synthetic.build(path, members, **kwargs)
 
 
-def _not_found(artifact_ref):
+def _not_found(artifact_ref, namespace=None):
     """The client's lookup of an artifact that does not exist."""
     raise apiclient.ResourceNotFoundException('API request failed', 'GET', '/artifacts/' + artifact_ref, 404,
                                               '{"error": "artifact not found", "status": 404}')
@@ -248,15 +248,15 @@ class CommandTestCase(testtools.TestCase):
             client.check_capability.return_value = blob_search
             client.get_blob_by_sha512.return_value = blob
             client.get_artifact.side_effect = _not_found
-            # No source URL may be passed, by keyword or otherwise.
-            client.blob_artifact.side_effect = lambda name, blob_uuid: {'uuid': 'blob-' + name}
+            client.blob_artifact.side_effect = (
+                lambda name, blob_uuid, source_url=None, namespace=None: {'uuid': 'blob-' + name})
             util.upload_artifact_with_progress_file_like_object.side_effect = upload or self._upload
             if configure is not None:
                 configure(client)
             result = CliRunner().invoke(ova.ova, ['import', path] + list(args), obj={})
         return result, client, util
 
-    def _upload(self, client, name, f, size, source_url):
+    def _upload(self, client, name, f, size, source_url, namespace=None):
         """The upload helper's stand-in, which reads the disk as the helper does and records what it read."""
         data = b''
         while True:
@@ -264,7 +264,7 @@ class CommandTestCase(testtools.TestCase):
             if not chunk:
                 break
             data += chunk
-        self.uploads.append((name, data, size, source_url))
+        self.uploads.append((name, data, size, source_url, namespace))
         return {'uuid': 'uploaded-' + name}
 
     def assertNothingUploaded(self, client, util):
@@ -550,8 +550,8 @@ class VerificationTestCase(CommandTestCase):
                                                 'Disk is already present in the cluster\n'), result.output)
         # The server gives the artifact its source URL, so none is passed.
         self.assertEqual(
-            [mock.call('example-vm-vmdisk1', 'blob-uuid'),
-             mock.call('example-vm-vmdisk2', 'blob-uuid')],
+            [mock.call('example-vm-vmdisk1', 'blob-uuid', source_url=None, namespace=None),
+             mock.call('example-vm-vmdisk2', 'blob-uuid', source_url=None, namespace=None)],
             client.blob_artifact.call_args_list)
         self.assertIn('Disk artifact is blob-example-vm-vmdisk2\n', result.output)
         util.upload_artifact_with_progress_file_like_object.assert_not_called()
@@ -567,11 +567,11 @@ class VerificationTestCase(CommandTestCase):
         self.assertEqual(0, result.exit_code, result.output)
         # The helper takes a source URL, and None leaves it to the server.
         self.assertEqual(
-            [('example-vm-vmdisk1', DISK1, 5, None),
-             ('example-vm-vmdisk2', DISK2, 5, None)],
+            [('example-vm-vmdisk1', DISK1, 5, None, None),
+             ('example-vm-vmdisk2', DISK2, 5, None, None)],
             self.uploads)
-        self.assertEqual([mock.call(client, 'example-vm-vmdisk1', mock.ANY, 5, None),
-                          mock.call(client, 'example-vm-vmdisk2', mock.ANY, 5, None)],
+        self.assertEqual([mock.call(client, 'example-vm-vmdisk1', mock.ANY, 5, None, namespace=None),
+                          mock.call(client, 'example-vm-vmdisk2', mock.ANY, 5, None, namespace=None)],
                          util.upload_artifact_with_progress_file_like_object.call_args_list)
         client.blob_artifact.assert_not_called()
 
@@ -595,13 +595,14 @@ class VerificationTestCase(CommandTestCase):
 
     def test_an_existing_artifact_is_uploaded_into(self):
         def configure(client):
-            client.get_artifact.side_effect = lambda name: (
+            client.get_artifact.side_effect = lambda name, namespace=None: (
                 {'uuid': 'existing-uuid', 'namespace': NAMESPACE, 'source_url': 'sf://upload/%s/%s' % (NAMESPACE, name)}
                 if name.endswith('vmdisk1') else _not_found(name))
 
         result, client, util = self._import(SMALL, disks=DISKS, configure=configure)
         self.assertEqual(0, result.exit_code, result.output)
-        self.assertEqual([mock.call('example-vm-vmdisk1'), mock.call('example-vm-vmdisk2')],
+        self.assertEqual([mock.call('example-vm-vmdisk1', namespace=None),
+                          mock.call('example-vm-vmdisk2', namespace=None)],
                          client.get_artifact.call_args_list)
         self.assertIn('\ndisk1.vmdk with size 5 Bytes, as the artifact example-vm-vmdisk1, into the existing '
                       'artifact existing-uuid\n', result.output)
@@ -613,7 +614,7 @@ class VerificationTestCase(CommandTestCase):
         # A name is looked up across everything the caller can see, but an
         # upload only adds to an artifact in the caller's own namespace.
         def configure(client):
-            client.get_artifact.side_effect = lambda name: {
+            client.get_artifact.side_effect = lambda name, namespace=None: {
                 'uuid': 'shared-uuid', 'namespace': 'system', 'source_url': 'sf://upload/system/%s' % name}
 
         result, client, util = self._import(SMALL, disks=DISKS, configure=configure)
@@ -623,7 +624,7 @@ class VerificationTestCase(CommandTestCase):
 
     def test_an_artifact_without_a_namespace_is_not_added_to(self):
         def configure(client):
-            client.get_artifact.side_effect = lambda name: {
+            client.get_artifact.side_effect = lambda name, namespace=None: {
                 'uuid': 'unowned-uuid', 'source_url': 'sf://upload/%s/%s' % (NAMESPACE, name)}
 
         result, client, util = self._import(SMALL, disks=DISKS, configure=configure)
@@ -636,7 +637,7 @@ class VerificationTestCase(CommandTestCase):
         for artifact in ({'uuid': 'bare-uuid', 'namespace': NAMESPACE},
                          {'uuid': 'bare-uuid', 'namespace': NAMESPACE, 'source_url': None}):
             def configure(client, artifact=artifact):
-                client.get_artifact.side_effect = lambda name: artifact
+                client.get_artifact.side_effect = lambda name, namespace=None: artifact
 
             result, client, util = self._import(SMALL, disks=DISKS, configure=configure)
             self.assertEqual(1, result.exit_code, result.output)
@@ -649,7 +650,7 @@ class VerificationTestCase(CommandTestCase):
     def test_an_artifact_not_made_by_an_upload_is_refused_before_any_read(self):
         # An upload would make a second artifact of the name, rather than go into this one.
         def configure(client):
-            client.get_artifact.side_effect = lambda name: (
+            client.get_artifact.side_effect = lambda name, namespace=None: (
                 _not_found(name) if name.endswith('vmdisk1') else
                 {'uuid': 'cached-uuid', 'namespace': NAMESPACE, 'source_url': 'https://example.com/disk2.qcow2'})
 
@@ -668,7 +669,7 @@ class VerificationTestCase(CommandTestCase):
     def test_an_upload_artifact_of_another_name_is_refused(self):
         # The source URL must be the one the server gives an upload under this name, in this namespace.
         def configure(client):
-            client.get_artifact.side_effect = lambda name: {
+            client.get_artifact.side_effect = lambda name, namespace=None: {
                 'uuid': 'other-uuid', 'namespace': NAMESPACE, 'source_url': 'sf://upload/%s/other' % NAMESPACE}
 
         result, client, util = self._import(SMALL, disks=DISKS, configure=configure)
@@ -678,7 +679,7 @@ class VerificationTestCase(CommandTestCase):
 
     def test_a_failed_lookup_is_one_line_before_any_read(self):
         def configure(client):
-            client.get_artifact.side_effect = lambda name: (
+            client.get_artifact.side_effect = lambda name, namespace=None: (
                 _not_found(name) if name.endswith('vmdisk1') else _raise(apiclient.UnauthorizedException(
                     'API request failed', 'GET', '/artifacts/' + name, 403, '{"error": "not\\nauthorized"}')))
 
@@ -736,7 +737,7 @@ class VerificationTestCase(CommandTestCase):
         client.set_artifact_metadata_item.assert_not_called()
 
     def test_a_failed_upload_is_one_line(self):
-        def upload(client, name, f, size, source_url):
+        def upload(client, name, f, size, source_url, namespace=None):
             raise apiclient.APIException('API request failed', 'POST', '/uploads/x/data', 502,
                                          '<html>Bad gateway</html>')
 
@@ -790,7 +791,7 @@ class VerificationTestCase(CommandTestCase):
         disk2 = b'0123456789' * 300000
         descriptor = synthetic.replace(SMALL, 'ovf:href="disk2.vmdk" ovf:size="5"', 'ovf:href="disk2.vmdk"')
 
-        def shrinking_upload(client, name, f, size, source_url):
+        def shrinking_upload(client, name, f, size, source_url, namespace=None):
             if name.endswith('vmdisk2'):
                 os.truncate(self.path, os.path.getsize(self.path) // 2)
             return self._upload(client, name, f, size, source_url)
@@ -818,7 +819,7 @@ class VerificationTestCase(CommandTestCase):
             received.append(data)
             return sum(len(chunk) for chunk in received)
 
-        def upload(client, name, f, size, source_url):
+        def upload(client, name, f, size, source_url, namespace=None):
             client.create_upload.return_value = {'uuid': 'upload-uuid', 'node': 'node'}
             client.send_upload.side_effect = send_upload
             client.upload_artifact.return_value = {'uuid': 'uploaded-' + name}
@@ -853,6 +854,87 @@ class VerificationTestCase(CommandTestCase):
         self.assertTrue(lines[0].startswith(
             'The OVA cannot be read as an uncompressed tar archive, which an OVA must be: ReadError: '), lines[0])
         self.assertNothingUploaded(client, util)
+
+
+class NamespaceTestCase(CommandTestCase):
+    """--namespace imports into another namespace as the caller, not as that namespace."""
+
+    def _admin_import(self, args=('--namespace', 'theirs'), artifact=None, **kwargs):
+        """Run the import as the system namespace, with artifact as the lookup's answer for the first disk."""
+        def configure(client):
+            client.namespace = 'system'
+            if artifact is not None:
+                client.get_artifact.side_effect = lambda name, namespace=None: (
+                    artifact if name.endswith('vmdisk1') else _not_found(name))
+
+        return self._import(SMALL, disks=DISKS, args=list(args), configure=configure, **kwargs)
+
+    def test_the_client_keeps_the_callers_credentials(self):
+        # Authenticating as the target namespace would take that namespace's
+        # own key, and an admin's system key is not one of its keys, so the
+        # server would refuse the authentication. The namespace travels with
+        # each artifact call instead.
+        with mock.patch('shakenfist_client_ova.apiclient.Client') as client_class, \
+                mock.patch('shakenfist_client_ova.ovf.open_package'), \
+                mock.patch('shakenfist_client_ova._import_package') as import_package:
+            with tempfile.NamedTemporaryFile(suffix='.ova') as f:
+                result = CliRunner().invoke(ova.ova, ['import', f.name, '--namespace', 'theirs'], obj={})
+        self.assertEqual(0, result.exit_code, result.output)
+        self.assertEqual(mock.call(async_strategy=apiclient.ASYNC_CONTINUE), client_class.call_args)
+        self.assertEqual('theirs', import_package.call_args[0][-1])
+
+    def test_every_artifact_call_names_the_namespace(self):
+        result, client, util = self._admin_import()
+        self.assertEqual(0, result.exit_code, result.output)
+        self.assertEqual([mock.call('example-vm-vmdisk1', namespace='theirs'),
+                          mock.call('example-vm-vmdisk2', namespace='theirs')],
+                         client.get_artifact.call_args_list)
+        # The source URL is the one the server would have written had the
+        # target namespace uploaded the disk itself. The server builds it from
+        # the caller's namespace, which here is system, and the target's own
+        # next import would then not find the artifact by name.
+        self.assertEqual(
+            [('example-vm-vmdisk1', DISK1, 5, 'sf://upload/theirs/example-vm-vmdisk1', 'theirs'),
+             ('example-vm-vmdisk2', DISK2, 5, 'sf://upload/theirs/example-vm-vmdisk2', 'theirs')],
+            self.uploads)
+        self.assertEqual(
+            [mock.call('uploaded-example-vm-vmdisk1', 'ova_file', os.path.realpath(self.path)),
+             mock.call('uploaded-example-vm-vmdisk1', 'ova_member', 'disk1.vmdk'),
+             mock.call('uploaded-example-vm-vmdisk2', 'ova_file', os.path.realpath(self.path)),
+             mock.call('uploaded-example-vm-vmdisk2', 'ova_member', 'disk2.vmdk')],
+            client.set_artifact_metadata_item.call_args_list)
+
+    def test_an_artifact_made_from_a_blob_names_the_namespace(self):
+        result, client, util = self._admin_import(blob_search=True, blob={'uuid': 'blob-uuid'})
+        self.assertEqual(0, result.exit_code, result.output)
+        self.assertEqual(
+            [mock.call('example-vm-vmdisk1', 'blob-uuid',
+                       source_url='sf://upload/theirs/example-vm-vmdisk1', namespace='theirs'),
+             mock.call('example-vm-vmdisk2', 'blob-uuid',
+                       source_url='sf://upload/theirs/example-vm-vmdisk2', namespace='theirs')],
+            client.blob_artifact.call_args_list)
+        util.upload_artifact_with_progress_file_like_object.assert_not_called()
+
+    def test_an_artifact_the_namespace_uploaded_is_added_to(self):
+        result, client, util = self._admin_import(
+            artifact={'uuid': 'existing-uuid', 'namespace': 'theirs',
+                      'source_url': 'sf://upload/theirs/example-vm-vmdisk1'})
+        self.assertEqual(0, result.exit_code, result.output)
+        self.assertIn('as the artifact example-vm-vmdisk1, into the existing artifact existing-uuid',
+                      result.output)
+        self.assertIn('as the artifact example-vm-vmdisk2, a new artifact', result.output)
+
+    def test_an_artifact_of_the_callers_own_namespace_is_not_added_to(self):
+        # Ownership is tested against the namespace being written to, not the
+        # caller's, so an artifact of the admin's own namespace with the name
+        # is not the one the upload goes into.
+        result, client, util = self._admin_import(
+            artifact={'uuid': 'mine-uuid', 'namespace': 'system',
+                      'source_url': 'sf://upload/system/example-vm-vmdisk1'})
+        self.assertEqual(0, result.exit_code, result.output)
+        self.assertEqual(2, result.output.count(', a new artifact\n'), result.output)
+        self.assertNotIn('mine-uuid', result.output)
+        self.assertEqual(['example-vm-vmdisk1', 'example-vm-vmdisk2'], [upload[0] for upload in self.uploads])
 
 
 class UntrustedTextTestCase(CommandTestCase):
