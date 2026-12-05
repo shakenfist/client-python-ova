@@ -24,8 +24,35 @@ pre-commit run --all-files
 ```
 
 The hooks are skillsaw over the agent context, actionlint over the
-workflows, shellcheck over the shell scripts, and flake8 over the
-Python, wrapped at 120 characters.
+workflows, shellcheck over the shell scripts, flake8 over the Python,
+wrapped at 120 characters, and the source size ratchet below.
+
+### The source size ratchet
+
+`tools/source-size-ratchet.py` is a verbatim copy of the script in
+shakenfist/development's `templates/source-size-ratchet/`, and is
+re-synced from there rather than edited here: its threshold is a
+constant rather than a flag so that one review of the template is a
+review of every copy in the fleet.
+
+It lists every tracked source file longer than 1,500 lines in
+`tools/source-size-baseline`, with its current length. A listed file
+may stay that long indefinitely, but it may not grow, and no new file
+may cross the line, unless the pull request that does it also raises
+or adds that file's entry by hand and says in its description why the
+file should grow rather than split. The baseline is empty today, since
+the longest file here is `shakenfist_client_ova/tests/test_command.py`
+at about 1,300 lines.
+
+Shrinking needs no edit: an entry higher than its file is not a
+failure, and `python3 -I tools/source-size-ratchet.py --update` lowers
+entries and drops files that fell back under the threshold. It never
+raises an entry, because that is the reviewable decision. `--init`
+rewrites the baseline from the current tree and is for adoption only.
+
+Because `ci.yml` runs `pre-commit run --all-files`, the hook gates
+merges as well as commits, so the template's separate CI job is not
+needed here.
 
 ## Unit tests
 

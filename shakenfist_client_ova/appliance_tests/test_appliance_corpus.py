@@ -356,10 +356,12 @@ class ApplianceCorpusTestCase(testtools.TestCase):
         # Keyword for keyword with the import's own calls, not **kwargs: a
         # stub that swallows anything would stop pinning the call shape, and
         # this tier keeps its own copy of these stubs rather than sharing the
-        # unit tier's (see the phase 6 push audit), so a new keyword has to be
-        # added in both places. autospec on the patches below catches a
-        # keyword the installed client does not have; only the stub's own
-        # signature catches one it does.
+        # unit tier's, so a new keyword has to be added in both places. The
+        # two tiers are separate packages and this one is deliberately kept
+        # out of the unit tier's collection, so a shared helper would import
+        # across that line for four lines of code. autospec on the patches
+        # below catches a keyword the installed client does not have; only
+        # the stub's own signature catches one it does.
         def not_found(artifact_ref, namespace=None):
             raise apiclient.ResourceNotFoundException('API request failed', 'GET', '/artifacts/' + artifact_ref, 404,
                                                       '{"error": "artifact not found", "status": 404}')
