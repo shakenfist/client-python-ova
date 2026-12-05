@@ -76,3 +76,8 @@ releasing.
   merge". See "Merging" and "Releasing" in `docs/development.md`.
 - Plans live in `docs/plans/`, start from `PLAN-TEMPLATE.md`, and are
   registered in `docs/plans/index.md`.
+- No source file grows past 1,500 lines, or past its entry in
+  `tools/source-size-baseline`, without the same pull request raising
+  or adding that entry by hand and saying why the file should grow
+  rather than split. See "The source size ratchet" in
+  `docs/development.md`.
