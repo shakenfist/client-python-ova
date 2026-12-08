@@ -207,11 +207,17 @@ jobs:
   #
   # The `instar` label is what promises the runner fleet's pre-built
   # testdata disk; the script updates that tree in place rather than
-  # cloning, and fails if it is missing.
+  # cloning, and fails if it is missing. The size beside it is `m`,
+  # which the conductor measured this job into from `xl`
+  # (shakenfist/client-python-ova#70): it reads 2GB and hashes it, and
+  # runs no VM, so it used 0.7 of 8 cores, 5 of 16 GB -- page cache
+  # included -- and none of the runner's own disk, because the corpus
+  # is on the cache disk. A cache disk serves any size, and the smaller
+  # claim is admitted sooner when the fleet is busy.
   appliance-corpus:
     name: Appliance corpus
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: [self-hosted, debian-13, xl, instar]
+    runs-on: [self-hosted, debian-13, m, instar]
     permissions:
       contents: read
     # 30 minutes, against the other jobs' 15: on a disk built before the

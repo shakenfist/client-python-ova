@@ -14,4 +14,4 @@ self-hosted-runner:
     - persistent
     - vm
     - s
-    - xl
+    - m
