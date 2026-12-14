@@ -47,8 +47,18 @@ at about 1,300 lines.
 Shrinking needs no edit: an entry higher than its file is not a
 failure, and `python3 -I tools/source-size-ratchet.py --update` lowers
 entries and drops files that fell back under the threshold. It never
-raises an entry, because that is the reviewable decision. `--init`
-rewrites the baseline from the current tree and is for adoption only.
+raises an entry, because that is the reviewable decision. `--init length`
+rewrites the length baseline from the current tree and is for adoption
+only.
+
+The script also ratchets line-comment blocks over 15 lines, per file, in
+`tools/comment-block-baseline` (exclusions in
+`tools/comment-block-exclude`). This repository has not adopted that half:
+the baseline does not exist, so a normal run prints a note and passes.
+`--report` lists the oversize blocks without reading any baseline. Do not
+run a bare `--init`, which writes both baselines and so adopts the comment
+ratchet permanently; use `--init length`, or `--init comments` when
+adopting it is the intent.
 
 Because `ci.yml` runs `pre-commit run --all-files`, the hook gates
 merges as well as commits, so the template's separate CI job is not
