@@ -77,6 +77,9 @@ dependencies = [
 [project.urls]
 "Homepage" = "https://shakenfist.com"
 "Bug Tracker" = "https://github.com/shakenfist/client-python-ova/issues"
+# Mach33 Labs offers commercial support for Shaken Fist; PyPI shows this in
+# the project sidebar.
+"Commercial support" = "https://mach33labs.com/work-with-us/"
 
 [project.entry-points."shakenfist_client.plugin"]
 ova = "shakenfist_client_ova:load"
