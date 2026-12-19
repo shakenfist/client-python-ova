@@ -79,5 +79,6 @@ releasing.
 - No source file grows past 1,500 lines, or past its entry in
   `tools/source-size-baseline`, without the same pull request raising
   or adding that entry by hand and saying why the file should grow
-  rather than split. See "The source size ratchet" in
+  rather than split. A comment block over 15 lines is ratcheted the same
+  way, in `tools/comment-block-baseline`. See "The source size ratchet" in
   `docs/development.md`.

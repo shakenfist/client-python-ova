@@ -36,8 +36,8 @@ repos:
   # listed in tools/source-size-baseline with its length, and may not grow
   # past it unless the pull request raises the entry by hand. The same script
   # ratchets line-comment blocks over 15 lines through
-  # tools/comment-block-baseline; this repository has not adopted that half,
-  # so it is reported, not enforced. ci.yml runs
+  # tools/comment-block-baseline: lengthening one, or adding one, is a hand
+  # edit to that baseline with the reason in the pull request. ci.yml runs
   # "pre-commit run --all-files", so this hook gates merges as well as
   # commits and the template's separate CI job is not needed.
   - repo: local
