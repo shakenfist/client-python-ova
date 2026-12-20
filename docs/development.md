@@ -53,12 +53,13 @@ only.
 
 The script also ratchets line-comment blocks over 15 lines, per file, in
 `tools/comment-block-baseline` (exclusions in
-`tools/comment-block-exclude`). This repository has not adopted that half:
-the baseline does not exist, so a normal run prints a note and passes.
-`--report` lists the oversize blocks without reading any baseline. Do not
-run a bare `--init`, which writes both baselines and so adopts the comment
-ratchet permanently; use `--init length`, or `--init comments` when
-adopting it is the intent.
+`tools/comment-block-exclude`). That half is enforced here: lengthening a
+block, or adding one, fails the check until the file's entry is raised by
+hand, with the reason in the pull request description. The baseline was
+written from the tree as it stood on adoption and is a starting point
+rather than an endorsement; `--update` lowers an entry after a block is
+shortened. `--report` lists the oversize blocks without reading any
+baseline.
 
 Because `ci.yml` runs `pre-commit run --all-files`, the hook gates
 merges as well as commits, so the template's separate CI job is not
